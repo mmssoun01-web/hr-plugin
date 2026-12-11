@@ -29,6 +29,12 @@ OVERTIME_MONTHS = 6
 ORG_HIGH_SHARE = 0.30
 ORG_MEDIUM_SHARE = 0.15
 
+LABEL_SHEET = "퇴사라벨"  # 선택: 기준일 이후 90일 라벨이라 매월 초에는 아직 없다
+REQUIRED_SHEETS = (
+    "v_employees_current", "hr_personnel_actions", "v_attendance_monthly",
+    "hr_surveys", "hr_survey_questions", "hr_survey_answers",
+)
+
 ITEM_SOURCE = {
     "근속": "근속",
     "승진정체": "승진후연수",
@@ -162,8 +168,14 @@ def score(feat: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def validate(result: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
+def validate(result: pd.DataFrame, labels: pd.DataFrame | None) -> pd.DataFrame:
     """퇴사 라벨(left)과 대조한다. 라벨은 기준일 이후 90일 자발적 퇴사 여부다."""
+    if labels is None or labels["left"].isna().all():
+        counts = result["등급"].value_counts()
+        rows = [{"구분": g, "인원": int(counts.get(g, 0))} for g in ["상", "중", "하"]]
+        rows.append({"구분": "라벨 없음 (검증하지 않음)", "인원": len(result)})
+        return pd.DataFrame(rows, columns=["구분", "인원", "실제 퇴사", "퇴사율"])
+    labels = labels.dropna(subset=["left"]).assign(employee_id=lambda d: d["employee_id"].astype(str))
     df = result.set_index("사번").join(labels.set_index("employee_id")["left"], how="inner")
     df = df[df["등급"] != "확인 필요"]
     rows = []
@@ -187,7 +199,12 @@ def validate(result: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFrame:
 
 def run(path: str | Path, as_of_text: str | None = None) -> tuple[Path, pd.DataFrame, pd.DataFrame]:
     path = Path(path)
+    if not path.exists():
+        raise SystemExit(f"인사 워크북이 없습니다: {path}")
     sheets = pd.read_excel(path, sheet_name=None)
+    missing = [s for s in REQUIRED_SHEETS if s not in sheets]
+    if missing:
+        raise SystemExit(f"인사 워크북에 필요한 시트가 없습니다: {', '.join(missing)}")
     as_of = (pd.Timestamp(as_of_text) if as_of_text
              else pd.to_datetime(sheets["v_employees_current"]["as_of"].iloc[0]))
 
@@ -197,9 +214,7 @@ def run(path: str | Path, as_of_text: str | None = None) -> tuple[Path, pd.DataF
     result.index.name = "사번"
     result = result.reset_index()
 
-    labels = sheets["퇴사라벨"].copy()
-    labels["employee_id"] = labels["employee_id"].astype(str)
-    validation = validate(result, labels)
+    validation = validate(result, sheets.get(LABEL_SHEET))
     org = org_summary(result)
 
     summary = (result["등급"].value_counts()

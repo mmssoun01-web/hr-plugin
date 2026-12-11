@@ -152,6 +152,63 @@ class BuildDashboardTest(unittest.TestCase):
                 bd.build(src, RAW, Path(d) / "out")
             self.assertFalse(list((Path(d) / "out").rglob("*.html")))
 
+    def test_workbook_without_labels_is_graded_and_shown(self):
+        # 매월 초에는 기준일 이후 90일 라벨이 아직 없다
+        rs = bd.load_module(bd.find_hr_risk_dir(None) / "risk_score.py", "hr_risk_score")
+        with tempfile.TemporaryDirectory() as d:
+            src = write_variant(RAW, Path(d) / "nolabel.xlsx", lambda sheets: sheets.pop("퇴사라벨"))
+            out, summary, validation = rs.run(src)
+            internal, _, raw = bd.build(out, src, Path(d) / "out")
+            p = payload_of(internal)
+        self.assertEqual(summary["인원"].tolist(), [4, 61, 121, 0])
+        self.assertTrue(validation["퇴사율"].isna().all())
+        self.assertIn("라벨 없음", validation["구분"].iloc[-1])
+        self.assertTrue(raw.ok)
+        self.assertFalse(p["hypothesis"]["ok"])
+        self.assertIn("퇴사 라벨", p["hypothesis"]["reason"])
+
+    def test_hypothesis_follows_as_of(self):
+        hr_dir = bd.find_hr_risk_dir(None)
+        april = bd.run_hypothesis(hr_dir, RAW, pd.Timestamp("2026-04-30"))
+        july = bd.run_hypothesis(hr_dir, RAW, pd.Timestamp("2026-07-31"))
+        self.assertTrue(april["ok"] and july["ok"], (april, july))
+        item = lambda h, name: next(r for r in h["rows"] if r["항목"] == name)
+        self.assertEqual(item(april, "근속")["AUC"], 0.68)
+        self.assertNotEqual(item(april, "초과근무_6m"), item(july, "초과근무_6m"))
+        self.assertTrue(item(april, "평가변화_25H1to25H2"))
+        self.assertTrue(item(july, "평가변화_25H2to26H1"))  # 7월에는 2026-H1 평가가 확정돼 있다
+
+    def test_blank_grades_are_counted_as_ungraded(self):
+        for blank in (2, 186):
+            with self.subTest(blank=blank), tempfile.TemporaryDirectory() as d:
+                def drop(sheets):
+                    r = sheets["결과"]
+                    sheets["결과"] = r.assign(등급=r["등급"].astype(object).where(r.index >= blank, None))
+                src = write_variant(RESULT, Path(d) / RESULT.name, drop)
+                internal, share, _ = bd.build(src, None, Path(d) / "out")
+                self.assertNotIn("NaN", internal.read_text(encoding="utf-8").split('id="data">')[1].split("</script>")[0])
+                rows, groups = payload_of(internal)["rows"], payload_of(share)["groups"]
+                self.assertEqual(sum(r["grade"] == "미분류" for r in rows), blank)
+                self.assertEqual(sum(g["n"] for g in groups), 186)
+                self.assertEqual(sum(g["n"] for g in groups if g["grade"] == "미분류"), blank)
+                self.assertIn("미분류", payload_of(share)["grades"])
+        self.assertNotIn("미분류", payload_of(self.share)["grades"])
+
+    def test_hypothesis_without_leavers_gives_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = write_variant(RAW, Path(d) / "zero.xlsx", lambda sheets: sheets.update({"퇴사라벨": sheets["퇴사라벨"].assign(left=0)}))
+            h = bd.run_hypothesis(bd.find_hr_risk_dir(None), src, pd.Timestamp("2026-04-30"))
+        self.assertFalse(h["ok"])
+        self.assertIn("퇴사자", h["reason"])
+
+    def test_risk_score_names_missing_sheets(self):
+        rs = bd.load_module(bd.find_hr_risk_dir(None) / "risk_score.py", "hr_risk_score")
+        with self.assertRaises(SystemExit) as stop:
+            rs.run(RESULT)
+        self.assertIn("v_attendance_monthly", str(stop.exception))
+        with self.assertRaises(SystemExit):
+            rs.run(BASE / "없는파일.xlsx")
+
     def test_rejects_non_result_workbook(self):
         with self.assertRaises(SystemExit):
             bd.build(RAW, None, Path(self.tmp.name) / "x")

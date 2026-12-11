@@ -1,15 +1,17 @@
 """가설 검증: 기준일 이전 정보만으로 항목별 퇴사자/잔류자 차이를 본다.
 
-사용법: python hypothesis_check.py <워크북.xlsx>
+사용법: python hypothesis_check.py <워크북.xlsx> [기준일 YYYY-MM-DD]
+기준일을 생략하면 v_employees_current 시트의 as_of 값을 쓴다.
 """
 import pandas as pd
 
 import sys
 F = sys.argv[1]
-AS_OF = pd.Timestamp("2026-04-30")
-AS_OF_M = "2026-04"
-
 S = pd.read_excel(F, sheet_name=None)
+if "퇴사라벨" not in S or S["퇴사라벨"]["left"].isna().all():
+    raise SystemExit("퇴사 라벨이 없어 가설을 검증할 수 없습니다.")
+AS_OF = pd.Timestamp(sys.argv[2] if len(sys.argv) > 2 else S["v_employees_current"]["as_of"].iloc[0])
+AS_OF_M = f"{AS_OF:%Y-%m}"
 emp = S["v_employees_current"].copy()
 emp["employee_id"] = emp["employee_id"].astype(str)
 emp = emp.set_index("employee_id")
@@ -83,15 +85,21 @@ sa = S["hr_survey_answers"].copy()
 sa["employee_id"] = sa["employee_id"].astype(str)
 f["설문평균"] = sa[sa.question_id.isin(lik)].groupby("employee_id")["value"].mean().reindex(emp.index)
 
-# 평가 변화: 2025-H1 -> 2025-H2 (기준일 이전 확정)
+# 평가 변화: 기준일까지 확정된 최근 두 평가 주기 비교
 pr = S["hr_performance_reviews"].copy()
 pr["employee_id"] = pr["employee_id"].astype(str)
 rank = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1, "E": 0}
 pr["r"] = pr["final_rating"].map(rank)
-h1 = pr[pr.cycle_id == "2025-H1"].set_index("employee_id")["r"]
-h2 = pr[pr.cycle_id == "2025-H2"].set_index("employee_id")["r"]
-f["평가변화_25H1to25H2"] = (h2 - h1).reindex(emp.index)
-f["자기평가_최근"] = pr[pr.cycle_id == "2025-H2"].set_index("employee_id")["self_score"].reindex(emp.index)
+pr = pr[pd.to_datetime(pr["finalized_at"]) <= AS_OF]
+cycles = sorted(pr["cycle_id"].unique())
+if len(cycles) >= 2:
+    c1, c2 = cycles[-2:]
+    h1 = pr[pr.cycle_id == c1].set_index("employee_id")["r"]
+    h2 = pr[pr.cycle_id == c2].set_index("employee_id")["r"]
+    name = "평가변화_{}to{}".format(*(c[2:].replace("-", "") for c in (c1, c2)))
+    f[name] = (h2 - h1).reindex(emp.index)
+if cycles:
+    f["자기평가_최근"] = pr[pr.cycle_id == cycles[-1]].set_index("employee_id")["self_score"].reindex(emp.index)
 
 # 연봉 인상률 (기준일 이전 최신 보상 변경)
 ch = S["hr_compensation_history"].copy()
@@ -105,6 +113,8 @@ def auc(score, label):
     m = score.notna() & label.notna()
     s, t = score[m], label[m].astype(int)
     p, n = t.sum(), (1 - t).sum()
+    if not p or not n:
+        return float("nan"), int(p), int(n)  # 한쪽이 0명이면 비교할 수 없다
     r = s.rank()
     return (r[t == 1].sum() - p * (p + 1) / 2) / (p * n), int(p), int(n)
 

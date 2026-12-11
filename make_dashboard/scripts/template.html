@@ -128,7 +128,7 @@
   }
   const unavailable = msg => el("div", { class: "unavailable", text: msg });
   const empty = () => el("div", { class: "empty", text: "조건에 맞는 직원 없음" });
-  const gradeBadge = g => el("span", { class: "g g-" + (g === "확인 필요" ? "확인" : g), text: g });
+  const gradeBadge = g => el("span", { class: "g g-" + (g === "확인 필요" || g === "미분류" ? "확인" : g), text: g });
   function fmt(key, v) {
     if (v == null) return "—";
     const m = M[key];
@@ -225,7 +225,7 @@
     box.append(el("div", { class: "kpi" }, el("div", { class: "label", text: "분석 기준일" }), el("div", { class: "value", text: D.as_of })));
     box.append(el("div", { class: "kpi" }, el("div", { class: "label", text: "총인원" }),
       el("div", { class: "value", text: shown + "명" }), el("div", { class: "sub", text: "전체 " + D.total + "명" })));
-    const cls = { "상": "high", "중": "mid", "하": "low", "확인 필요": "unk" };
+    const cls = { "상": "high", "중": "mid", "하": "low", "확인 필요": "unk", "미분류": "unk" };
     for (const g of D.grades) {
       box.append(el("div", { class: "kpi " + cls[g] }, el("div", { class: "label" }, "위험 등급 ", gradeBadge(g)),
         el("div", { class: "value", text: countBy(g) + "명" }), el("div", { class: "sub", text: "전체 " + totalBy(g) + "명" })));
@@ -352,7 +352,7 @@
                               .map(x => ({ ...x, n: x.counts.reduce((a, b) => a + b, 0) })).filter(x => x.n > 0);
     if (!depts.length) { box.append(empty()); return; }
     const maxN = Math.max(...depts.map(x => x.n));
-    const colors = ["var(--high)", "var(--mid)", "var(--low)", "var(--unk)"];
+    const colors = ["var(--high)", "var(--mid)", "var(--low)", "var(--unk)", "var(--muted)"];
     for (const x of depts) {
       const info = D.dept_sheet.find(s => s.dept === x.d) || {};
       const bar = el("div", { class: "bar", style: "width:" + (x.n / maxN * 100).toFixed(1) + "%",
@@ -435,7 +435,7 @@
     box.append(el("h3", { text: "점수 기준" }), table(D.criteria, ["항목", "원본 값", "위험 기준"]));
     box.append(el("p", { class: "note", text: "근속은 1년 이상 1점, 3년 이상 2점, 나머지 항목은 각 1점입니다. 합계 5점 이상 상, 3~4점 중, 그 외 하입니다." }));
     box.append(el("h3", { text: "검증 결과 (퇴사 라벨 대조)" }), table(D.validation, ["구분", "인원", "실제 퇴사", "퇴사율"]));
-    box.append(el("p", { class: "note", text: "AUC 행의 '퇴사율' 칸은 AUC 값입니다. 퇴사자 표본 " + (leavers ?? "—") + "명." }));
+    box.append(el("p", { class: "note", text: auc ? "AUC 행의 '퇴사율' 칸은 AUC 값입니다. 퇴사자 표본 " + leavers + "명." : "퇴사 라벨이 없거나 퇴사자가 없어 검증하지 못했습니다." }));
     box.append(el("h3", { text: "가설 검증 (항목별 퇴사자·잔류자 차이)" }));
     if (D.hypothesis.ok) {
       box.append(table(D.hypothesis.rows, ["항목", "AUC", "퇴사자 평균", "잔류자 평균", "결측"]));
@@ -445,7 +445,7 @@
     }
     box.append(el("h3", { text: "분석의 한계" }), el("ul", { class: "limits" },
       el("li", { text: "점수 기준을 같은 데이터로 골랐기 때문에 검증 결과가 실제보다 좋게 나왔을 수 있습니다. 다음 달 실제 퇴사와 비교해야 합니다." }),
-      el("li", { text: "퇴사자 표본이 " + (leavers ?? "—") + "명으로 작아 등급 간 차이를 세게 말하기 어렵습니다." }),
+      el("li", { text: auc ? "퇴사자 표본이 " + leavers + "명으로 작아 등급 간 차이를 세게 말하기 어렵습니다." : "이번 등급은 실제 퇴사와 대조하지 않은 값입니다." }),
       el("li", { text: "상 등급은 " + (high ? high["인원"] : "—") + "명뿐입니다. 상 등급이어도 퇴사하지 않은 사람이 대부분입니다." }),
       el("li", { text: "항목을 20개 넘게 살펴본 뒤 골랐으므로 우연히 높게 나온 신호가 섞여 있을 수 있습니다." }),
       el("li", { text: "원본 데이터: " + (D.raw.ok ? "사용함 (인상률, 월별 연장근로, 가설 검증 표)" : D.raw.reason) })));

@@ -18,7 +18,6 @@ import importlib.util
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -30,6 +29,7 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = Path(__file__).resolve().parent / "template.html"
 RESULT_SHEETS = ("결과", "요약", "검증", "부서", "기준")
 GRADES = ("상", "중", "하", "확인 필요")
+UNGRADED = "미분류"  # 등급 칸이 비었거나 모르는 값인 사람. 빠뜨리면 전체 인원이 줄어든다
 RATING_POINTS = {"S": 5, "A": 4, "B": 3, "C": 2, "D": 1, "E": 0}
 TREND_MONTHS = 12
 SCORE_MONTHS = 6  # hr-risk가 초과근무 점수에 쓰는 최근 개월 수
@@ -134,15 +134,9 @@ def run_hypothesis(hr_dir: Path, raw_path: Path, as_of: pd.Timestamp) -> dict:
     script = hr_dir / "hypothesis_check.py"
     if not script.exists():
         return {"ok": False, "reason": "hypothesis_check.py를 찾지 못함"}
-    fixed = re.search(r'AS_OF\s*=\s*pd\.Timestamp\("(\d{4}-\d{2}-\d{2})"\)', script.read_text(encoding="utf-8"))
-    if not fixed:
-        return {"ok": False, "reason": "hypothesis_check.py가 어떤 기준일을 쓰는지 확인할 수 없어 가설 표를 넣지 않음"}
-    if pd.Timestamp(fixed.group(1)) != as_of:
-        return {"ok": False, "reason": f"hypothesis_check.py의 기준일이 {fixed.group(1)}로 고정되어 있어 "
-                                       f"기준일 {as_of:%Y-%m-%d} 데이터에는 쓰지 않음"}
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     try:
-        proc = subprocess.run([sys.executable, str(script), str(raw_path)], capture_output=True,
+        proc = subprocess.run([sys.executable, str(script), str(raw_path), f"{as_of:%Y-%m-%d}"], capture_output=True,
                               text=True, encoding="utf-8", timeout=180, env=env)
     except subprocess.TimeoutExpired:
         return {"ok": False, "reason": "가설 검증 스크립트가 시간 안에 끝나지 않음"}
@@ -156,10 +150,12 @@ def run_hypothesis(hr_dir: Path, raw_path: Path, as_of: pd.Timestamp) -> dict:
         if line.startswith("퇴사자 수"):
             note = line.strip()
         elif len(parts) == 5 and parts[0] != "항목":
-            rows.append({"항목": parts[0], "AUC": float(parts[1]), "퇴사자 평균": float(parts[2]),
-                         "잔류자 평균": float(parts[3]), "결측": int(parts[4])})
+            rows.append({"항목": parts[0], "AUC": clean(float(parts[1])), "퇴사자 평균": clean(float(parts[2])),
+                         "잔류자 평균": clean(float(parts[3])), "결측": int(parts[4])})
     if not rows:
         return {"ok": False, "reason": "가설 검증 결과를 읽지 못함"}
+    if all(r["AUC"] is None for r in rows):
+        return {"ok": False, "reason": "라벨에 퇴사자 또는 잔류자가 한 명도 없어 비교할 수 없음"}
     return {"ok": True, "rows": rows, "note": note}
 
 
@@ -204,7 +200,11 @@ def load_raw(raw_path: Path | None, as_of: pd.Timestamp, result: pd.DataFrame,
     for emp_id, no in no_of.items():
         info.raise_by_no[no] = clean(raises.get(emp_id))
         info.ot12_by_no[no] = [clean(v) for v in ot.loc[emp_id]] if emp_id in ot.index else [None] * len(months)
-    info.hypothesis = run_hypothesis(hr_dir, raw_path, as_of)
+    labels = sheets.get("퇴사라벨")
+    if labels is None or labels["left"].isna().all():
+        info.hypothesis = {"ok": False, "reason": "퇴사 라벨 없음: 기준일 이후 90일이 지나 라벨이 생기면 검증할 수 있음"}
+    else:
+        info.hypothesis = run_hypothesis(hr_dir, raw_path, as_of)
     return info
 
 
@@ -216,7 +216,8 @@ def employee_rows(result: pd.DataFrame, raw: RawInfo) -> list[dict]:
         m["rating"] = RATING_POINTS.get(rec["평가"])
         m["raise"] = raw.raise_by_no.get(no) if raw.ok else None
         rows.append({
-            "no": no, "dept": rec["부서"], "level": clean(rec["직급"]), "grade": rec["등급"],
+            "no": no, "dept": rec["부서"], "level": clean(rec["직급"]),
+            "grade": rec["등급"] if rec["등급"] in GRADES else UNGRADED,
             "total": clean(rec["합계"]), "reason": rec["사유"], "rating_letter": clean(rec["평가"]),
             "m": m, "ot12": raw.ot12_by_no.get(no) if raw.ok else None,
         })
@@ -230,10 +231,15 @@ def mean_std(values: list) -> dict:
     return {"mean": clean(s.mean()), "std": clean(s.std(ddof=0))}
 
 
+def grades_shown(rows: list[dict]) -> list[str]:
+    """미분류는 해당하는 사람이 있을 때만 보여 준다."""
+    return [*GRADES, UNGRADED] if any(r["grade"] == UNGRADED for r in rows) else list(GRADES)
+
+
 def share_aggregates(rows: list[dict], depts: list[str], n_months: int) -> dict:
     """공유본에 넣을 집계값. 직원별 값은 넣지 않는다."""
     groups = [{"dept": d, "grade": g, "n": sum(1 for r in rows if r["dept"] == d and r["grade"] == g)}
-              for d in depts for g in GRADES]
+              for d in depts for g in grades_shown(rows)]
     dept_metrics, dept_ot12 = {}, {}
     for d in depts:
         sub = [r for r in rows if r["dept"] == d]
@@ -263,7 +269,7 @@ def build_payload(results: dict[str, pd.DataFrame], raw: RawInfo, as_of: pd.Time
         "mode": mode,
         "as_of": f"{as_of:%Y-%m-%d}",
         "total": len(rows),
-        "grades": list(GRADES),
+        "grades": grades_shown(rows),
         "depts": depts,
         "dept_sheet": dept_sheet,
         "metrics": [{"key": k, "label": lab, "unit": u, "dir": d, "scale": sc, "group": grp}
