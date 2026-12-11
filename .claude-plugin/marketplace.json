@@ -1,0 +1,12 @@
+{
+  "name": "hr-team",
+  "description": "HR 팀이 함께 쓰는 플러그인 목록",
+  "owner": { "name": "hr-team" },
+  "plugins": [
+    {
+      "name": "hr-plugin",
+      "source": "./",
+      "description": "HR 퇴직 위험 분석(/hr-risk)과 대시보드(/make-dashboard) 플러그인"
+    }
+  ]
+}

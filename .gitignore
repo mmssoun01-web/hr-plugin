@@ -1,0 +1,13 @@
+# 플러그인에 필요한 것만 올린다. 새 파일은 기본으로 제외된다.
+/*
+!/.gitignore
+!/.claude-plugin/
+!/hr-risk/
+!/make_dashboard/
+!/README.md
+
+# 인사 데이터와 직원별 행이 든 결과물은 어느 폴더에 있어도 올리지 않는다
+*.xlsx
+*.csv
+/make_dashboard/output/
+__pycache__/

@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>퇴직 위험 대시보드</title>
+<style>
+  :root {
+    --bg: #1a1a1a; --card: #242424; --line: #333; --text: #e6e6e6; --muted: #9a9a9a;
+    --high: #e5534b; --mid: #d4a72c; --low: #57ab5a; --unk: #8b8b8b;
+    --risk: 229, 83, 75; --safe: 108, 182, 255;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  header { padding: 20px 24px 8px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
+           border: 1px solid var(--line); color: var(--muted); margin-left: 8px; vertical-align: middle; }
+  .notice { margin: 8px 24px 0; padding: 8px 12px; border-left: 3px solid var(--mid);
+            background: #2a2618; color: #e8d9a8; }
+  .filters { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 12px; align-items: end;
+             padding: 12px 24px; background: rgba(26,26,26,.96); border-bottom: 1px solid var(--line); }
+  .filters label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 4px; }
+  input, select, button { background: #2e2e2e; color: var(--text); border: 1px solid #444; border-radius: 6px;
+                          padding: 5px 8px; font: inherit; }
+  button { cursor: pointer; }
+  button:hover { background: #3a3a3a; }
+  :focus-visible { outline: 2px solid #6cb6ff; outline-offset: 1px; }
+  .count { margin-left: auto; color: var(--muted); }
+  main { padding: 16px 24px 40px; display: grid; gap: 16px; }
+  section.card, details.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .kpi { background: #2b2b2b; border-radius: 8px; padding: 12px; }
+  .kpi .label { color: var(--muted); font-size: 12px; }
+  .kpi .value { font-size: 26px; font-weight: 700; }
+  .kpi .sub { color: var(--muted); font-size: 12px; }
+  .kpi.high { border-top: 3px solid var(--high); } .kpi.mid { border-top: 3px solid var(--mid); }
+  .kpi.low { border-top: 3px solid var(--low); } .kpi.unk { border-top: 3px solid var(--unk); }
+  .g { display: inline-block; min-width: 22px; text-align: center; border-radius: 4px; padding: 0 5px;
+       font-weight: 700; color: #111; }
+  .g-상 { background: var(--high); } .g-중 { background: var(--mid); } .g-하 { background: var(--low); }
+  .g-확인 { background: var(--unk); }
+  .table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: #2b2b2b; font-weight: 600; font-size: 12px; color: #cfcfcf; }
+  th.sortable { cursor: pointer; } th.sortable:hover { color: #fff; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .avg { color: var(--muted); font-size: 12px; }
+  .warn { color: #ff938a; font-weight: 600; }
+  td input, td select { padding: 2px 6px; font-size: 12px; }
+  td input[type=text] { width: 90px; }
+  .reason-text { color: #cfcfcf; white-space: normal; min-width: 160px; }
+  .empty, .unavailable { padding: 16px; border: 1px dashed #4a4a4a; border-radius: 8px; color: var(--muted); }
+  .unavailable::before { content: "표시할 수 없음 · "; color: var(--mid); font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .bar-row { max-width: 900px; }
+  .heat td { text-align: center; } .heat td:first-child { text-align: left; }
+  .heat .grp { color: var(--muted); font-weight: 400; font-size: 11px; display: block; }
+  .bar-row { display: grid; grid-template-columns: 96px 1fr 120px; gap: 8px; align-items: center; margin: 8px 0; }
+  .bar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: #2e2e2e; }
+  .bar span { display: flex; align-items: center; justify-content: center; font-size: 11px; color: #111; font-weight: 700; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  details.card > summary { cursor: pointer; font-weight: 600; font-size: 16px; }
+  details.card h3 { font-size: 14px; margin: 18px 0 8px; }
+  ul.limits { margin: 0; padding-left: 20px; }
+  .disclaimer { margin-top: 16px; padding: 10px 12px; background: #2b2b2b; border-radius: 6px; color: #cfcfcf; }
+  .memo-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .memo-tools .note { margin: 0; }
+</style>
+</head>
+<body>
+<script type="application/json" id="data">__DASHBOARD_DATA__</script>
+<header>
+  <h1 id="title">퇴직 위험 대시보드</h1>
+  <div id="subtitle" class="avg"></div>
+</header>
+<div class="notice">점수는 HR이 먼저 확인할 순서를 정하는 <b>순위</b>이며 퇴사 확률이 아닙니다. 필터는 보여 줄 직원만 고르고, 점수와 등급은 다시 계산하지 않습니다.</div>
+<div class="filters" id="filters"></div>
+<main>
+  <section class="card" id="sec-summary"><h2>1. 핵심 요약 지표</h2><div class="kpis" id="kpis"></div></section>
+  <section class="card" id="sec-list"><h2>2. 직원별 현황 목록</h2><div id="list"></div></section>
+  <section class="card" id="sec-org"><h2>3. 조직 단위 분석</h2>
+    <div class="grid2">
+      <div><h2 style="font-size:14px">부서별 HR 지표 히트맵</h2><div id="heat"></div></div>
+      <div><h2 style="font-size:14px">부서별 위험 등급 분포</h2><div id="dist"></div></div>
+    </div>
+  </section>
+  <section class="card" id="sec-trend"><h2>4. 월간 변화 추이 · 부서별 월평균 연장근로</h2><div id="trend"></div></section>
+  <details class="card" id="sec-detail"><summary>5. 상세 분석 정보 (가설, 검증, 한계)</summary><div id="detail"></div></details>
+</main>
+<script>
+(function () {
+  "use strict";
+  const D = JSON.parse(document.getElementById("data").textContent);
+  const INTERNAL = D.mode === "internal";
+  const STATUS = ["미확인", "확인 중", "면담 완료", "조치 불필요"];
+  const DEPT_COLORS = ["#6cb6ff", "#f69d50", "#b083f0", "#39c5cf", "#e275ad", "#c2c2c2"];
+  const MEMO_KEY = "hr-dashboard-memo:" + D.as_of;
+  const M = Object.fromEntries(D.metrics.map(m => [m.key, m]));
+  const state = { dept: "", grade: "", q: "", status: "", sortKey: "total", sortDir: -1 };
+  let storageOk = true;
+  let memos = loadMemos();
+
+  // ---------- 공통 도구 ----------
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null) continue;
+      if (k === "text") n.textContent = v;
+      else if (k === "class") n.className = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return n;
+  }
+  function svgEl(tag, attrs, ...kids) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+    for (const c of kids) n.append(c);
+    return n;
+  }
+  const unavailable = msg => el("div", { class: "unavailable", text: msg });
+  const empty = () => el("div", { class: "empty", text: "조건에 맞는 직원 없음" });
+  const gradeBadge = g => el("span", { class: "g g-" + (g === "확인 필요" ? "확인" : g), text: g });
+  function fmt(key, v) {
+    if (v == null) return "—";
+    const m = M[key];
+    const x = v * m.scale;
+    const digits = m.unit === "%" ? 1 : (key === "tenure" || key === "promo" || key === "ot" ? 1 : 2);
+    const sign = key === "salary" && x > 0 ? "+" : "";
+    return sign + x.toFixed(digits) + m.unit;
+  }
+  const mean = arr => { const xs = arr.filter(v => v != null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+  const isRisk = (key, v) => { const c = D.company[key]; return v != null && c.mean != null && (v - c.mean) * M[key].dir > 0; };
+  const MISSING = "값 없음: 원본에 기록이 없음 (설문 미응답, 기준일 이전 보상 변경 이력 없음 등). 0으로 보지 않습니다.";
+
+  // ---------- 메모 (브라우저 로컬) ----------
+  function loadMemos() {
+    if (!INTERNAL) return {};
+    try { return JSON.parse(localStorage.getItem(MEMO_KEY) || "{}"); }
+    catch (e) { storageOk = false; return {}; }
+  }
+  function saveMemos() {
+    try { localStorage.setItem(MEMO_KEY, JSON.stringify(memos)); }
+    catch (e) { storageOk = false; alert("이 브라우저에서는 메모를 저장할 수 없습니다. JSON으로 내보내 보관하세요."); }
+  }
+  const memoOf = no => memos[no] || { owner: "", status: "미확인", next: "" };
+  function setMemo(no, field, value) {
+    memos = { ...memos, [no]: { ...memoOf(no), [field]: value } };
+    saveMemos();
+  }
+  function exportMemos() {
+    const body = JSON.stringify({ as_of: D.as_of, exported_at: new Date().toISOString(), memos }, null, 2);
+    const a = el("a", { href: URL.createObjectURL(new Blob([body], { type: "application/json" })),
+                        download: "hr_memo_" + D.as_of.replaceAll("-", "") + ".json" });
+    document.body.append(a); a.click(); a.remove();
+  }
+  function importMemos(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      let obj;
+      try { obj = JSON.parse(reader.result); } catch (e) { alert("JSON 파일을 읽지 못했습니다."); return; }
+      if (!obj || obj.as_of !== D.as_of) {
+        alert("기준일이 달라 불러오지 않았습니다. 파일 기준일: " + (obj && obj.as_of) + ", 대시보드 기준일: " + D.as_of);
+        return;
+      }
+      const valid = new Set(D.rows.map(r => String(r.no)));
+      const next = {};
+      let skipped = 0;
+      for (const [no, m] of Object.entries(obj.memos || {})) {
+        const ok = valid.has(no) && m && STATUS.includes(m.status) &&
+                   (!m.next || /^\d{4}-\d{2}-\d{2}$/.test(m.next)) && typeof (m.owner || "") === "string";
+        if (ok) next[no] = { owner: String(m.owner || "").slice(0, 50), status: m.status, next: m.next || "" };
+        else skipped += 1;
+      }
+      // 같은 순번은 파일 값으로 바꾸고, 파일에 없는 순번의 메모는 그대로 둔다
+      memos = { ...memos, ...next }; saveMemos(); renderAll();
+      alert("메모 " + Object.keys(next).length + "건을 불러왔습니다 (같은 순번은 파일 값으로 바꿈)." + (skipped ? " 형식이 맞지 않은 " + skipped + "건은 건너뛰었습니다." : ""));
+    };
+    reader.readAsText(file);
+  }
+
+  // ---------- 필터 ----------
+  function filteredRows() {
+    const q = state.q.trim().toLowerCase();
+    return D.rows.filter(r =>
+      (!state.dept || r.dept === state.dept) &&
+      (!state.grade || r.grade === state.grade) &&
+      (!state.status || memoOf(r.no).status === state.status) &&
+      (!q || [String(r.no), r.level + "급", r.reason, r.dept].some(s => String(s).toLowerCase().includes(q))));
+  }
+  function filteredGroups() {
+    return D.groups.filter(g => (!state.dept || g.dept === state.dept) && (!state.grade || g.grade === state.grade));
+  }
+  function buildFilters() {
+    const box = document.getElementById("filters");
+    const select = (label, key, opts) => el("label", {}, label,
+      el("select", { onchange: e => { state[key] = e.target.value; renderAll(); } },
+        el("option", { value: "", text: "전체" }), opts.map(o => el("option", { value: o, text: o }))));
+    box.append(select("부서", "dept", D.depts), select("위험 등급", "grade", D.grades));
+    if (INTERNAL) {
+      box.append(el("label", {}, "검색 (순번·직급·사유)",
+        el("input", { type: "search", placeholder: "예: 초과근무", oninput: e => { state.q = e.target.value; renderAll(); } })));
+      box.append(select("확인 상태", "status", STATUS));
+    }
+    box.append(el("span", { class: "count", id: "count" }));
+  }
+
+  // ---------- 1. 핵심 요약 ----------
+  function renderKpis() {
+    const box = document.getElementById("kpis");
+    box.replaceChildren();
+    const countBy = g => INTERNAL ? filteredRows().filter(r => r.grade === g).length
+                                  : filteredGroups().filter(x => x.grade === g).reduce((a, x) => a + x.n, 0);
+    const totalBy = g => INTERNAL ? D.rows.filter(r => r.grade === g).length
+                                  : D.groups.filter(x => x.grade === g).reduce((a, x) => a + x.n, 0);
+    const shown = D.grades.reduce((a, g) => a + countBy(g), 0);
+    box.append(el("div", { class: "kpi" }, el("div", { class: "label", text: "분석 기준일" }), el("div", { class: "value", text: D.as_of })));
+    box.append(el("div", { class: "kpi" }, el("div", { class: "label", text: "총인원" }),
+      el("div", { class: "value", text: shown + "명" }), el("div", { class: "sub", text: "전체 " + D.total + "명" })));
+    const cls = { "상": "high", "중": "mid", "하": "low", "확인 필요": "unk" };
+    for (const g of D.grades) {
+      box.append(el("div", { class: "kpi " + cls[g] }, el("div", { class: "label" }, "위험 등급 ", gradeBadge(g)),
+        el("div", { class: "value", text: countBy(g) + "명" }), el("div", { class: "sub", text: "전체 " + totalBy(g) + "명" })));
+    }
+    document.getElementById("count").textContent = "표시 중 " + shown + " / " + D.total + "명";
+  }
+
+  // ---------- 2. 직원별 목록 ----------
+  const COLS = [
+    { key: "no", label: "순번", get: r => r.no },
+    { key: "dept", label: "부서", get: r => r.dept },
+    { key: "level", label: "직급", get: r => r.level },
+    { key: "grade", label: "등급", get: r => D.grades.indexOf(r.grade) * -1 },
+    { key: "total", label: "합계 점수", get: r => r.total },
+    { key: "ot", label: "월평균 초과근무", metric: true },
+    { key: "rating", label: "최근 평가", metric: true },
+    { key: "salary", label: "연봉차이", metric: true },
+    { key: "raise", label: "최근 인상률", metric: true },
+  ];
+  function metricCell(r, key) {
+    const v = r.m[key];
+    const c = D.company[key];
+    if (key === "raise" && !D.raw.ok) return el("td", { class: "avg", title: D.raw.reason, text: "원본 없음" });
+    if (v == null) return el("td", { class: "num avg", title: MISSING, text: "값 없음" });
+    const shown = key === "rating" ? (r.rating_letter || "—") + (v != null ? " (" + v + "점)" : "") : fmt(key, v);
+    return el("td", { class: "num" }, el("span", { class: isRisk(key, v) ? "warn" : "", text: shown }),
+      el("span", { class: "avg", text: " / 평균 " + fmt(key, c.mean) }));
+  }
+  function renderList() {
+    const box = document.getElementById("list");
+    box.replaceChildren();
+    if (!INTERNAL) { box.append(unavailable("공유본에는 직원별 목록을 넣지 않습니다. 부서별 요약만 담았습니다.")); return; }
+    const tools = el("div", { class: "memo-tools" },
+      el("button", { type: "button", onclick: exportMemos, text: "메모 JSON 내보내기" }),
+      el("label", { class: "avg" }, "메모 JSON 불러오기 ",
+        el("input", { type: "file", accept: "application/json,.json", onchange: e => { if (e.target.files[0]) importMemos(e.target.files[0]); e.target.value = ""; } })),
+      el("p", { class: "note", text: storageOk
+        ? "메모는 이 브라우저에만 저장되고 서버로 보내지 않습니다. 브라우저를 바꾸거나 기록을 지우면 사라지므로 JSON으로 내보내 보관하세요."
+        : "이 브라우저에서는 메모를 저장할 수 없습니다. JSON으로 내보내 보관하세요." }));
+    box.append(tools);
+    const rows = filteredRows();
+    if (!rows.length) { box.append(empty()); return; }
+    const col = COLS.find(c => c.key === state.sortKey);
+    const keyOf = r => col.metric ? r.m[col.key] : col.get(r);
+    const sorted = [...rows].sort((a, b) => {
+      const x = keyOf(a), y = keyOf(b);
+      if (x == null && y == null) return a.no - b.no;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * state.sortDir || a.no - b.no;
+    });
+    const head = el("tr", {}, COLS.map(c => el("th", { class: "sortable", scope: "col", title: "눌러서 정렬",
+      onclick: () => { state.sortDir = state.sortKey === c.key ? -state.sortDir : -1; state.sortKey = c.key; renderList(); },
+      text: c.label + (state.sortKey === c.key ? (state.sortDir < 0 ? " ▼" : " ▲") : "") })),
+      ["사유", "담당자", "확인 상태", "차기 확인일"].map(t => el("th", { scope: "col", text: t })));
+    const body = sorted.map(r => {
+      const memo = memoOf(r.no);
+      return el("tr", {},
+        el("td", { class: "num", text: r.no }), el("td", { text: r.dept }), el("td", { class: "num", text: r.level }),
+        el("td", {}, gradeBadge(r.grade)), el("td", { class: "num", text: r.total }),
+        ["ot", "rating", "salary", "raise"].map(k => metricCell(r, k)),
+        el("td", { class: "reason-text", text: r.reason }),
+        el("td", {}, el("input", { type: "text", value: memo.owner, "aria-label": "순번 " + r.no + " 담당자", maxlength: "50",
+          onchange: e => setMemo(r.no, "owner", e.target.value) })),
+        el("td", {}, el("select", { "aria-label": "순번 " + r.no + " 확인 상태",
+          onchange: e => { setMemo(r.no, "status", e.target.value); if (state.status) renderAll(); } },
+          STATUS.map(s => { const o = el("option", { value: s, text: s }); if (s === memo.status) o.selected = true; return o; }))),
+        el("td", {}, el("input", { type: "date", value: memo.next, "aria-label": "순번 " + r.no + " 차기 확인일",
+          onchange: e => setMemo(r.no, "next", e.target.value) })));
+    });
+    box.append(el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), el("tbody", {}, body))));
+    box.append(el("p", { class: "note", text: "회사 평균은 전체 " + D.total + "명 기준이며 필터와 상관없이 고정입니다. 평균보다 위험한 쪽 값은 붉게 표시합니다. 평가는 S=5 … E=0점으로 환산했습니다." }));
+  }
+
+  // ---------- 3. 조직 분석 ----------
+  function deptsShown() { return D.depts.filter(d => !state.dept || d === state.dept); }
+  function heatColor(key, v) {
+    const c = D.company[key];
+    if (v == null || c.mean == null || !c.std) return "transparent";
+    const z = (v - c.mean) / c.std * M[key].dir;
+    const a = Math.min(Math.abs(z), 2) / 2 * 0.6;
+    return "rgba(" + (z > 0 ? "var(--risk)" : "var(--safe)") + "," + a.toFixed(2) + ")";
+  }
+  function renderHeat() {
+    const box = document.getElementById("heat");
+    box.replaceChildren();
+    const rows = INTERNAL ? filteredRows() : null;
+    const valueOf = (d, key) => {
+      if (INTERNAL) return mean(rows.filter(r => r.dept === d).map(r => r.m[key]));
+      return D.dept_metrics[d][key];
+    };
+    const nOf = d => INTERNAL ? rows.filter(r => r.dept === d).length : D.dept_metrics[d]._n;
+    const depts = deptsShown().filter(d => nOf(d) > 0);
+    if (!depts.length) { box.append(empty()); return; }
+    const head = el("tr", {}, el("th", { scope: "col", text: "부서 (인원)" }),
+      D.metrics.map(m => el("th", { scope: "col" }, el("span", { class: "grp", text: m.group }), m.label)));
+    const body = depts.map(d => el("tr", {}, el("td", { text: d + " (" + nOf(d) + ")" }),
+      D.metrics.map(m => {
+        if (m.key === "raise" && !D.raw.ok) return el("td", { class: "avg", title: D.raw.reason, text: "원본 없음" });
+        if (!INTERNAL && D.dept_metrics[d]._suppressed)
+          return el("td", { class: "avg", title: "공유본은 인원이 적은 부서의 평균을 넣지 않습니다", text: "인원 적어 비공개" });
+        const v = valueOf(d, m.key);
+        if (v == null) return el("td", { class: "avg", title: MISSING, text: "값 없음" });
+        const td = el("td", { text: fmt(m.key, v), title: m.label + " · 회사 평균 " + fmt(m.key, D.company[m.key].mean) });
+        td.style.background = heatColor(m.key, v);
+        return td;
+      })));
+    const avgRow = el("tr", {}, el("td", { class: "avg", text: "회사 평균 (" + D.total + ")" }),
+      D.metrics.map(m => el("td", { class: "avg", text: m.key === "raise" && !D.raw.ok ? "—" : fmt(m.key, D.company[m.key].mean) })));
+    box.append(el("div", { class: "table-wrap" }, el("table", { class: "heat" }, el("thead", {}, head), el("tbody", {}, body, avgRow))));
+    box.append(el("div", { class: "legend" },
+      el("span", {}, el("i", { style: "background:rgba(229,83,75,.6)" }), "회사 평균보다 위험한 쪽"),
+      el("span", {}, el("i", { style: "background:rgba(108,182,255,.6)" }), "회사 평균보다 안전한 쪽"),
+      el("span", { text: "색이 진할수록 평균에서 멀다 (표준편차 2배에서 최대)" })));
+    if (!INTERNAL) box.append(el("p", { class: "note", text: "공유본의 히트맵은 위험 등급 필터와 상관없이 부서 전체 값입니다. 적은 인원의 값이 드러나지 않게 하기 위해서입니다." }));
+    if (!D.raw.ok) box.append(el("p", { class: "note", text: "최근 인상률: " + D.raw.reason }));
+  }
+  function renderDist() {
+    const box = document.getElementById("dist");
+    box.replaceChildren();
+    const countOf = (d, g) => INTERNAL ? filteredRows().filter(r => r.dept === d && r.grade === g).length
+                                       : filteredGroups().filter(x => x.dept === d && x.grade === g).reduce((a, x) => a + x.n, 0);
+    const depts = deptsShown().map(d => ({ d, counts: D.grades.map(g => countOf(d, g)) }))
+                              .map(x => ({ ...x, n: x.counts.reduce((a, b) => a + b, 0) })).filter(x => x.n > 0);
+    if (!depts.length) { box.append(empty()); return; }
+    const maxN = Math.max(...depts.map(x => x.n));
+    const colors = ["var(--high)", "var(--mid)", "var(--low)", "var(--unk)"];
+    for (const x of depts) {
+      const info = D.dept_sheet.find(s => s.dept === x.d) || {};
+      const bar = el("div", { class: "bar", style: "width:" + (x.n / maxN * 100).toFixed(1) + "%",
+        title: D.grades.map((g, i) => g + " " + x.counts[i] + "명").join(", ") });
+      x.counts.forEach((c, i) => { if (c) bar.append(el("span", { style: "flex:" + c + ";background:" + colors[i], text: c })); });
+      box.append(el("div", { class: "bar-row" }, el("div", { text: x.d + " (" + x.n + ")" }), el("div", {}, bar),
+        el("div", { class: "avg" }, "부서 등급 ", info.grade ? gradeBadge(info.grade) : "—",
+          " 상 " + (info.share != null ? (info.share * 100).toFixed(1) + "%" : "—"))));
+    }
+    box.append(el("div", { class: "legend" }, D.grades.map((g, i) => el("span", {}, el("i", { style: "background:" + colors[i] }), g))));
+    box.append(el("p", { class: "note", text: "막대는 필터에 걸린 직원 수입니다. 부서 등급과 상 비율은 결과 엑셀 값이며 필터로 다시 계산하지 않습니다 (상 비율 30% 이상 상, 15% 이상 중)." }));
+  }
+
+  // ---------- 4. 월간 추이 ----------
+  function renderTrend() {
+    const box = document.getElementById("trend");
+    box.replaceChildren();
+    if (!D.raw.ok) { box.append(unavailable(D.raw.reason + " · 월별 근태가 결과 엑셀에 없어 추이를 그릴 수 없습니다.")); return; }
+    let series;
+    if (INTERNAL) {
+      const rows = filteredRows();
+      series = deptsShown().map(d => ({ d, rows: rows.filter(r => r.dept === d) })).filter(x => x.rows.length)
+        .map(x => ({ d: x.d, n: x.rows.length, v: D.months.map((_, i) => mean(x.rows.map(r => r.ot12 && r.ot12[i]))) }));
+    } else {
+      series = deptsShown().filter(d => D.dept_ot12[d]).map(d => ({ d, n: D.dept_metrics[d]._n, v: D.dept_ot12[d] }));
+    }
+    if (!series.length) { box.append(empty()); return; }
+    const W = 860, H = 280, L = 44, R = 16, T = 16, B = 34;
+    const all = series.flatMap(s => s.v).filter(v => v != null);
+    if (!all.length) { box.append(unavailable("선택한 기간에 근태 기록이 없습니다.")); return; }
+    const maxV = Math.max(5, Math.ceil(Math.max(...all) / 5) * 5);
+    const x = i => L + i * (W - L - R) / (D.months.length - 1);
+    const y = v => T + (1 - v / maxV) * (H - T - B);
+    const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", role: "img",
+      "aria-label": "부서별 월평균 연장근로 추이, " + D.months[0] + "부터 " + D.months[D.months.length - 1] + "까지" });
+    const first = D.months.indexOf(D.score_months[0]);
+    if (first >= 0) {
+      svg.append(svgEl("rect", { x: x(first) - 8, y: T, width: x(D.months.length - 1) - x(first) + 16, height: H - T - B, fill: "#2f2f2f" }));
+      svg.append(svgEl("text", { x: x(first), y: H - B - 6 }, document.createTextNode("점수에 쓴 최근 " + D.score_months.length + "개월")));
+    }
+    for (let k = 0; k <= 4; k++) {
+      const v = maxV * k / 4;
+      svg.append(svgEl("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "#333" }));
+      svg.append(svgEl("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, document.createTextNode(v.toFixed(0) + "h")));
+    }
+    D.months.forEach((m, i) => svg.append(svgEl("text", { x: x(i), y: H - 12, "text-anchor": "middle" },
+      document.createTextNode(m.slice(2).replace("-", ".")))));
+    series.forEach(s => {
+      const color = DEPT_COLORS[D.depts.indexOf(s.d) % DEPT_COLORS.length];
+      let seg = [];
+      const flush = () => { if (seg.length > 1) svg.append(svgEl("polyline", { points: seg.join(" "), fill: "none", stroke: color, "stroke-width": 2 })); seg = []; };
+      s.v.forEach((v, i) => {
+        if (v == null) { flush(); return; }
+        seg.push(x(i).toFixed(1) + "," + y(v).toFixed(1));
+        svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 3, fill: color },
+          svgEl("title", {}, document.createTextNode(s.d + " " + D.months[i] + ": " + v.toFixed(1) + "h"))));
+      });
+      flush();
+    });
+    box.append(svg);
+    box.append(el("div", { class: "legend" }, series.map(s =>
+      el("span", {}, el("i", { style: "background:" + DEPT_COLORS[D.depts.indexOf(s.d) % DEPT_COLORS.length] }), s.d + " (" + s.n + "명)"))));
+    const hidden = INTERNAL ? [] : deptsShown().filter(d => D.dept_metrics[d]._suppressed);
+    box.append(el("p", { class: "note", text: "기준일(" + D.as_of + ")이 속한 달까지 최근 " + D.months.length + "개월입니다. hr-risk 점수와 같은 기준이며, 그다음 달부터는 넣지 않았습니다. 근태 기록이 없는 달은 선을 끊었습니다." +
+      (INTERNAL ? " 필터에 걸린 직원의 평균입니다." : " 공유본은 위험 등급 필터와 상관없이 부서 전체 평균입니다.") +
+      (hidden.length ? " 인원이 적어 공유본에서 뺀 부서: " + hidden.join(", ") + "." : "") }));
+  }
+
+  // ---------- 5. 상세 정보 ----------
+  function table(rows, cols) {
+    return el("div", { class: "table-wrap", style: "max-height:none" }, el("table", {},
+      el("thead", {}, el("tr", {}, cols.map(c => el("th", { scope: "col", text: c })))),
+      el("tbody", {}, rows.map(r => el("tr", {}, cols.map(c => el("td", { text: r[c] == null ? "—" : r[c] })))))));
+  }
+  function renderDetail() {
+    const box = document.getElementById("detail");
+    const auc = D.validation.find(r => String(r["구분"]).startsWith("AUC"));
+    const leavers = auc ? auc["실제 퇴사"] : null;
+    const high = D.validation.find(r => r["구분"] === "상");
+    box.append(el("h3", { text: "점수 기준" }), table(D.criteria, ["항목", "원본 값", "위험 기준"]));
+    box.append(el("p", { class: "note", text: "근속은 1년 이상 1점, 3년 이상 2점, 나머지 항목은 각 1점입니다. 합계 5점 이상 상, 3~4점 중, 그 외 하입니다." }));
+    box.append(el("h3", { text: "검증 결과 (퇴사 라벨 대조)" }), table(D.validation, ["구분", "인원", "실제 퇴사", "퇴사율"]));
+    box.append(el("p", { class: "note", text: "AUC 행의 '퇴사율' 칸은 AUC 값입니다. 퇴사자 표본 " + (leavers ?? "—") + "명." }));
+    box.append(el("h3", { text: "가설 검증 (항목별 퇴사자·잔류자 차이)" }));
+    if (D.hypothesis.ok) {
+      box.append(table(D.hypothesis.rows, ["항목", "AUC", "퇴사자 평균", "잔류자 평균", "결측"]));
+      box.append(el("p", { class: "note", text: D.hypothesis.note + " · AUC가 0.5에서 멀수록 차이가 큽니다." }));
+    } else {
+      box.append(unavailable(D.hypothesis.reason));
+    }
+    box.append(el("h3", { text: "분석의 한계" }), el("ul", { class: "limits" },
+      el("li", { text: "점수 기준을 같은 데이터로 골랐기 때문에 검증 결과가 실제보다 좋게 나왔을 수 있습니다. 다음 달 실제 퇴사와 비교해야 합니다." }),
+      el("li", { text: "퇴사자 표본이 " + (leavers ?? "—") + "명으로 작아 등급 간 차이를 세게 말하기 어렵습니다." }),
+      el("li", { text: "상 등급은 " + (high ? high["인원"] : "—") + "명뿐입니다. 상 등급이어도 퇴사하지 않은 사람이 대부분입니다." }),
+      el("li", { text: "항목을 20개 넘게 살펴본 뒤 골랐으므로 우연히 높게 나온 신호가 섞여 있을 수 있습니다." }),
+      el("li", { text: "원본 데이터: " + (D.raw.ok ? "사용함 (인상률, 월별 연장근로, 가설 검증 표)" : D.raw.reason) })));
+    box.append(el("div", { class: "disclaimer", text: "이 결과는 집단 관리용 참고 지표이며, 개인 평가나 인사 결정의 근거로 쓰지 않는다. 직원 구분은 순번으로만 한다." }));
+  }
+
+  function renderAll() { renderKpis(); renderList(); renderHeat(); renderDist(); renderTrend(); }
+
+  document.getElementById("title").append(el("span", { class: "badge", text: INTERNAL ? "HR 내부용" : "공유용 · 부서 요약" }));
+  document.getElementById("subtitle").textContent = "분석 기준일 " + D.as_of + " · 원본 데이터 " + (D.raw.ok ? "사용" : "없음");
+  document.title = "퇴직 위험 대시보드 " + D.as_of + (INTERNAL ? "" : " (공유용)");
+  buildFilters();
+  renderDetail();
+  renderAll();
+})();
+</script>
+</body>
+</html>
