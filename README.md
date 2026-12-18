@@ -17,6 +17,11 @@ Python 3과 pandas, openpyxl이 필요합니다.
 |---|---|---|
 | `/hr-plugin:hr-risk` | 매월 초 인사 데이터 엑셀을 받았을 때 | `퇴직위험_결과_YYYYMM.xlsx`와 요약 |
 | `/hr-plugin:make-dashboard` | 위 결과를 화면으로 보거나 공유할 때 | `dashboard.html`(HR 내부용), `dashboard_share.html`(공유용) |
+| `/hr-plugin:monthly-report` | 이번 달 HR 보고를 한 번에 할 때 | 서브에이전트 3명(hr-analyst → dashboard-builder → hr-reviewer)이 분석·대시보드·검토를 차례로 하고, 검토 PASS일 때만 완료 |
+
+## 훅
+
+`hooks/hooks.json`이 공유 명령(`share_dashboard`)과 엑셀을 git에 올리는 명령을 막습니다(`scripts/block-share.sh`, jq 필요).
 
 ## 주의
 

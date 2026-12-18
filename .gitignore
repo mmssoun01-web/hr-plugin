@@ -11,3 +11,9 @@
 *.csv
 /make_dashboard/output/
 __pycache__/
+
+# 0.2.0: 월간 보고 스킬, 서브에이전트, 훅
+!/monthly-report/
+!/agents/
+!/hooks/
+!/scripts/
